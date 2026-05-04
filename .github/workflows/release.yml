@@ -22,10 +22,17 @@ jobs:
       # candle-core with the "mkl" feature requires Intel MKL.
       # On Apple Silicon or other non-x86 platforms this step would need to be
       # replaced with a different BLAS backend (e.g. "accelerate" on macOS).
-      - name: Install Intel MKL
+      - name: Install Intel MKL (OneAPI)
         run: |
+          wget -qO- https://apt.repos.intel.com/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB \
+            | gpg --dearmor \
+            | sudo tee /usr/share/keyrings/oneapi-archive-keyring.gpg > /dev/null
+          echo "deb [signed-by=/usr/share/keyrings/oneapi-archive-keyring.gpg] https://apt.repos.intel.com/oneapi all main" \
+            | sudo tee /etc/apt/sources.list.d/oneAPI.list
           sudo apt-get update
-          sudo apt-get install -y intel-mkl
+          sudo apt-get install -y intel-oneapi-mkl-devel
+          echo "MKLROOT=/opt/intel/oneapi/mkl/latest" >> $GITHUB_ENV
+          echo "LD_LIBRARY_PATH=/opt/intel/oneapi/mkl/latest/lib/intel64:$LD_LIBRARY_PATH" >> $GITHUB_ENV
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
