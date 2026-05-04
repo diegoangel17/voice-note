@@ -1,0 +1,7 @@
+/target
+/.env
+
+# Ignore models
+**/*.safetensors
+**/*.bin
+**/tokenizer.json

@@ -1,0 +1,8 @@
+max_concurrent_tasks = 4
+batch_size = 32
+limit_per_table = 5
+limit_context_final = 10
+model_path = "./src/model"
+db_path = "data/lancedb"
+url = "http://localhost:11434"
+modelo = "granite4.1:8b"
