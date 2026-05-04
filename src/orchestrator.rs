@@ -1,5 +1,5 @@
-use std::path::PathBuf;
 use std::sync::atomic::Ordering;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::ui::app::{App, AppAction, InputMode};
@@ -22,10 +22,10 @@ pub fn start_recording(app: &mut App) {
     let tx = app.action_tx.clone();
     let stop = app.stop_signal.clone();
     let settings = app.settings.clone();
+    let recording_path = app.recording_path.clone();
     tokio::task::spawn_blocking(move || {
-        let path = PathBuf::from("captura.wav");
         let dur = Duration::from_secs(settings.max_recording_secs);
-        let _ = asr::audio::record(&path, dur, stop);
+        let _ = asr::audio::record(&recording_path, dur, stop);
         let _ = tx.send(AppAction::RecordingStopped);
     });
 }
@@ -44,8 +44,9 @@ pub fn start_transcription(app: &mut App) {
     let tx = app.action_tx.clone();
     let model = expand_home(&app.settings.model_path_whisper);
     let lang = app.settings.language.clone();
+    let recording_path = app.recording_path.clone();
     tokio::task::spawn_blocking(move || {
-        match asr::transcriber::transcribe(&PathBuf::from("captura.wav"), std::path::Path::new(&model), &lang) {
+        match asr::transcriber::transcribe(&recording_path, std::path::Path::new(&model), &lang) {
             Ok(text) => { let _ = tx.send(AppAction::TranscriptionReady(text)); }
             Err(e) => { let _ = tx.send(AppAction::AiError(format!("Error de transcripción: {}", e))); }
         }
@@ -155,6 +156,109 @@ pub fn accept_and_send(app: &mut App) {
             let _ = tx.send(AppAction::AiError("Todos los modelos y keys fallaron".to_string()));
         }
     });
+}
+
+pub fn print_keys(app: &mut App) {
+    let keys = leer_keys_del_archivo();
+    if keys.is_empty() {
+        app.messages.push("⚠️ No hay API keys configuradas en ~/.config/voice-note/.env".to_string());
+    } else {
+        for (i, key) in keys.iter().enumerate() {
+            let preview = &key[..key.len().min(8)];
+            app.messages.push(format!("🔑 GEMINI_KEY_{}: {}...", i + 1, preview));
+        }
+    }
+}
+
+pub fn confirm_key_popup(app: &mut App) {
+    let key = app.popup_input.content.trim().to_string();
+    if key.is_empty() {
+        app.popup_error_msg = Some("La key no puede estar vacía.".to_string());
+        return;
+    }
+
+    let env_path = match crate::config::get_app_paths() {
+        Ok(p) => p.config_dir.join(".env"),
+        Err(e) => {
+            app.popup_error_msg = Some(format!("Error al obtener ruta: {}", e));
+            return;
+        }
+    };
+
+    let existing = std::fs::read_to_string(&env_path).unwrap_or_default();
+    let next_n = (1_usize..)
+        .find(|n| !existing.lines().any(|l| l.starts_with(&format!("GEMINI_KEY_{}=", n))))
+        .unwrap_or(1);
+
+    let mut content = existing;
+    if !content.is_empty() && !content.ends_with('\n') {
+        content.push('\n');
+    }
+    content.push_str(&format!("GEMINI_KEY_{}={}\n", next_n, key));
+
+    if let Err(e) = std::fs::write(&env_path, &content) {
+        app.popup_error_msg = Some(format!("Error al guardar: {}", e));
+        return;
+    }
+
+    // Disponible de inmediato en el proceso actual
+    // SAFETY: single-threaded en este punto del flujo de UI
+    unsafe { std::env::set_var(format!("GEMINI_KEY_{}", next_n), &key) };
+
+    app.messages.push(format!("✅ GEMINI_KEY_{} guardada.", next_n));
+    app.popup_input.clear();
+    app.popup_error_msg = None;
+    app.mode = InputMode::Normal;
+}
+
+fn leer_keys_del_archivo() -> Vec<String> {
+    let Ok(paths) = crate::config::get_app_paths() else { return Vec::new() };
+    let env_path = paths.config_dir.join(".env");
+    let content = std::fs::read_to_string(&env_path).unwrap_or_default();
+    content
+        .lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            if line.starts_with("GEMINI_KEY_") || line.starts_with("GEMINI_API_KEY") {
+                line.splitn(2, '=').nth(1).map(|v| v.trim().to_string())
+            } else {
+                None
+            }
+        })
+        .filter(|v| !v.is_empty())
+        .collect()
+}
+
+pub fn confirm_popup(app: &mut App) {
+    let trimmed = app.popup_input.content.trim().to_string();
+    let expanded = shellexpand::tilde(&trimmed).into_owned();
+    let path = std::path::Path::new(&expanded);
+
+    if path.is_file() {
+        let embedder = match &app.embedder {
+            Some(e) => Arc::clone(e),
+            None => {
+                app.popup_error_msg = Some("Embedder no disponible (modelo no cargado).".to_string());
+                return;
+            }
+        };
+
+        let tx = app.action_tx.clone();
+        let settings = app.settings.clone();
+
+        app.is_processing = true;
+        app.popup_input.clear();
+        app.popup_error_msg = None;
+        app.mode = InputMode::Normal;
+
+        tokio::spawn(async move {
+            if let Err(e) = rag::ingest::procesar_nuevo_pdf(expanded, settings, tx.clone(), embedder).await {
+                let _ = tx.send(AppAction::IngestError(e.to_string()));
+            }
+        });
+    } else {
+        app.popup_error_msg = Some("Ruta no válida o el archivo no existe.".to_string());
+    }
 }
 
 pub fn handle_ai_response(app: &mut App, response: AiResponse) {

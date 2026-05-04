@@ -1,0 +1,58 @@
+name: Release
+
+# Triggered by pushing a version tag: git tag v1.2.3 && git push origin v1.2.3
+on:
+  push:
+    tags:
+      - 'v[0-9]+.*'
+
+# Allows this workflow to create GitHub Releases and upload assets
+permissions:
+  contents: write
+
+jobs:
+  build-linux:
+    name: Linux x86_64
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # candle-core with the "mkl" feature requires Intel MKL.
+      # On Apple Silicon or other non-x86 platforms this step would need to be
+      # replaced with a different BLAS backend (e.g. "accelerate" on macOS).
+      - name: Install Intel MKL
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y intel-mkl
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      # Cache Cargo registry so repeated builds don't re-download crates.
+      # The cache is keyed on Cargo.lock so it is invalidated when deps change.
+      - name: Cache Cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: linux-x86_64-cargo-${{ hashFiles('Cargo.lock') }}
+          restore-keys: linux-x86_64-cargo-
+
+      - name: Build release binary
+        run: cargo build --release
+
+      # Rename the binary to include the platform so it is unambiguous in the release assets.
+      - name: Rename binary
+        run: mv target/release/voice-note voice-note-linux-x86_64
+
+      # Creates the GitHub Release (if it doesn't exist) and uploads the binary.
+      # The release notes are generated automatically from commits since the last tag.
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: voice-note-linux-x86_64
+          generate_release_notes: true

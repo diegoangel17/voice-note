@@ -2,6 +2,6 @@
 /.env
 
 # Ignore models
-**/*.safetensors
-**/*.bin
-**/tokenizer.json
+#**/*.safetensors
+#**/*.bin
+#**/tokenizer.json

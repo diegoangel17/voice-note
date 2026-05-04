@@ -11,6 +11,18 @@ pub fn handle_key_events(key: KeyEvent, app: &mut App, should_quit: &mut bool) {
             KeyCode::Char('k') => navegar_arriba(app),
             KeyCode::Char(' ') => toggle_seleccion(app),
             KeyCode::Char('m') => app.auto_validate = !app.auto_validate,
+            KeyCode::Char('a') => {
+                app.mode = InputMode::AddBookPopup;
+                app.popup_input.clear();
+                app.popup_error_msg = None;
+            }
+            KeyCode::Char('g') => {
+                app.mode = InputMode::AddKeyPopup;
+                app.popup_input.clear();
+                app.popup_error_msg = None;
+            }
+            KeyCode::Char('p') => orchestrator::print_keys(app),
+            KeyCode::Char('h') => app.mode = InputMode::Help,
             KeyCode::Tab => cambiar_panel_activo(app),
             _ => {}
         },
@@ -48,46 +60,76 @@ pub fn handle_key_events(key: KeyEvent, app: &mut App, should_quit: &mut bool) {
         InputMode::Transcribing | InputMode::Processing => {
             // Bloquear input
         }
+        InputMode::AddBookPopup => match key.code {
+            KeyCode::Enter => orchestrator::confirm_popup(app),
+            KeyCode::Esc => {
+                app.mode = InputMode::Normal;
+                app.popup_error_msg = None;
+            }
+            KeyCode::Char(c) => app.popup_input.insert_char(c),
+            KeyCode::Backspace => app.popup_input.delete_char_back(),
+            KeyCode::Left => app.popup_input.move_left(),
+            KeyCode::Right => app.popup_input.move_right(),
+            _ => {}
+        },
+        InputMode::Help => match key.code {
+            KeyCode::Esc | KeyCode::Char('h') | KeyCode::Char('q') => {
+                app.mode = InputMode::Normal;
+            }
+            _ => {}
+        },
+        InputMode::AddKeyPopup => match key.code {
+            KeyCode::Enter => orchestrator::confirm_key_popup(app),
+            KeyCode::Esc => {
+                app.mode = InputMode::Normal;
+                app.popup_error_msg = None;
+            }
+            KeyCode::Char(c) => app.popup_input.insert_char(c),
+            KeyCode::Backspace => app.popup_input.delete_char_back(),
+            KeyCode::Left => app.popup_input.move_left(),
+            KeyCode::Right => app.popup_input.move_right(),
+            _ => {}
+        },
     }
 }
 
 fn navegar_abajo(app: &mut App) {
-    if app.active_pane == 0 {
-        let i = match app.libros_state.selected() {
-            Some(i) => {
-                if i >= app.libros.len().saturating_sub(1) { 0 } else { i + 1 }
-            }
-            None => 0,
-        };
-        app.libros_state.select(Some(i));
-    } else {
-        let i = match app.archivos_state.selected() {
-            Some(i) => {
-                if i >= app.archivos.len().saturating_sub(1) { 0 } else { i + 1 }
-            }
-            None => 0,
-        };
-        app.archivos_state.select(Some(i));
+    match app.active_pane {
+        0 => {
+            let i = match app.libros_state.selected() {
+                Some(i) => if i >= app.libros.len().saturating_sub(1) { 0 } else { i + 1 },
+                None => 0,
+            };
+            app.libros_state.select(Some(i));
+        }
+        1 => {
+            let i = match app.archivos_state.selected() {
+                Some(i) => if i >= app.archivos.len().saturating_sub(1) { 0 } else { i + 1 },
+                None => 0,
+            };
+            app.archivos_state.select(Some(i));
+        }
+        _ => app.scroll = app.scroll.saturating_add(1),
     }
 }
 
 fn navegar_arriba(app: &mut App) {
-    if app.active_pane == 0 {
-        let i = match app.libros_state.selected() {
-            Some(i) => {
-                if i == 0 { app.libros.len().saturating_sub(1) } else { i - 1 }
-            }
-            None => 0,
-        };
-        app.libros_state.select(Some(i));
-    } else {
-        let i = match app.archivos_state.selected() {
-            Some(i) => {
-                if i == 0 { app.archivos.len().saturating_sub(1) } else { i - 1 }
-            }
-            None => 0,
-        };
-        app.archivos_state.select(Some(i));
+    match app.active_pane {
+        0 => {
+            let i = match app.libros_state.selected() {
+                Some(i) => if i == 0 { app.libros.len().saturating_sub(1) } else { i - 1 },
+                None => 0,
+            };
+            app.libros_state.select(Some(i));
+        }
+        1 => {
+            let i = match app.archivos_state.selected() {
+                Some(i) => if i == 0 { app.archivos.len().saturating_sub(1) } else { i - 1 },
+                None => 0,
+            };
+            app.archivos_state.select(Some(i));
+        }
+        _ => app.scroll = app.scroll.saturating_sub(1),
     }
 }
 
@@ -112,5 +154,5 @@ fn toggle_seleccion(app: &mut App) {
 }
 
 fn cambiar_panel_activo(app: &mut App) {
-    app.active_pane = if app.active_pane == 0 { 1 } else { 0 };
+    app.active_pane = (app.active_pane + 1) % 3;
 }

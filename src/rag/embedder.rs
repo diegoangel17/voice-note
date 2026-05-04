@@ -2,6 +2,7 @@ use anyhow::Result;
 use candle_core::{Device, Tensor};
 use candle_nn::VarBuilder;
 use candle_transformers::models::bert::{BertModel, Config, DTYPE};
+use std::path::Path;
 use tokenizers::Tokenizer;
 
 pub struct Embedder {
@@ -12,41 +13,40 @@ pub struct Embedder {
 }
 
 impl Embedder {
-    pub fn new(model_path: &str) -> Result<Self> {
+    pub fn from_files(model_file: &Path, config_file: &Path, tokenizer_file: &Path) -> Result<Self> {
         let device = Device::Cpu;
 
-        let mut tokenizer = Tokenizer::from_file(format!("{}/tokenizer.json", model_path))
-            .map_err(anyhow::Error::msg)?;
+        let mut tokenizer =
+            Tokenizer::from_file(tokenizer_file).map_err(anyhow::Error::msg)?;
 
         let _ = tokenizer.with_truncation(Some(tokenizers::TruncationParams {
             max_length: 512,
             ..Default::default()
         }));
-
         let _ = tokenizer.with_padding(Some(tokenizers::PaddingParams {
             strategy: tokenizers::PaddingStrategy::BatchLongest,
             ..Default::default()
         }));
 
-        let config_str = std::fs::read_to_string(format!("{}/config.json", model_path))?;
+        let config_str = std::fs::read_to_string(config_file)?;
         let config: Config = serde_json::from_str(&config_str)?;
 
         let vb = unsafe {
-            VarBuilder::from_mmaped_safetensors(
-                &[format!("{}/model.safetensors", model_path)],
-                DTYPE,
-                &device,
-            )?
+            VarBuilder::from_mmaped_safetensors(&[model_file], DTYPE, &device)?
         };
 
         let model = BertModel::load(vb, &config)?;
 
-        Ok(Self {
-            model,
-            tokenizer,
-            device,
-            config,
-        })
+        Ok(Self { model, tokenizer, device, config })
+    }
+
+    pub fn new(model_path: &str) -> Result<Self> {
+        let base = Path::new(model_path);
+        Self::from_files(
+            &base.join("model.safetensors"),
+            &base.join("config.json"),
+            &base.join("tokenizer.json"),
+        )
     }
 
     pub fn embed(&self, chunks: Vec<String>) -> Result<Tensor> {
@@ -79,6 +79,7 @@ impl Embedder {
 
         Ok(normalized)
     }
+
     pub fn dimension(&self) -> usize {
         self.config.hidden_size
     }

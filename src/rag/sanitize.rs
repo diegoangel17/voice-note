@@ -21,7 +21,6 @@ pub fn sanitize_table_name(raw_name: &str) -> String {
         .collect::<String>()
         .to_lowercase();
 
-    // Si por algún motivo quedó vacío, le asignamos un nombre genérico
     if table_name.is_empty() {
         "pdf_document".to_string()
     } else {

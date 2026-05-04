@@ -5,6 +5,7 @@ mod orchestrator;
 mod output;
 mod prompts;
 mod rag;
+mod setup;
 mod ui;
 
 use crossterm::{
@@ -51,6 +52,24 @@ async fn main() -> anyhow::Result<()> {
                 }
                 AppAction::Log(msg) => {
                     app.messages.push(msg);
+                }
+                AppAction::IngestCompletado(table_name) => {
+                    app.messages.push(format!("✅ PDF indexado: {}", table_name));
+                    app.is_processing = false;
+                    if !app.libros.contains(&table_name) {
+                        app.libros.push(table_name);
+                        if app.libros_state.selected().is_none() {
+                            app.libros_state.select(Some(0));
+                        }
+                    }
+                }
+                AppAction::IngestError(e) => {
+                    app.messages.push(format!("❌ Error de ingesta: {}", e));
+                    app.is_processing = false;
+                }
+                AppAction::EmbedderListo(embedder) => {
+                    app.messages.push("✅ Modelo listo. RAG e ingesta de PDF activados.".to_string());
+                    app.embedder = Some(embedder);
                 }
             }
         }

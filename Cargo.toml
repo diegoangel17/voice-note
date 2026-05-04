@@ -25,6 +25,9 @@ futures-util = "0.3"
 config = "0.15.22"
 shellexpand = "3.1.0"
 chrono = "0.4"
+pdf_oxide = "0.3.43"
+directories = "5"
+hf-hub = { version = "0.3", features = ["tokio"] }
 
 [profile.release]
 lto = "thin"

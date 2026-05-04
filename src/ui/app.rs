@@ -1,13 +1,14 @@
 use std::collections::HashSet;
-use std::time::Instant;
+use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
+use std::time::Instant;
 use ratatui::widgets::ListState;
-use tokio::sync::mpsc::{UnboundedSender, UnboundedReceiver};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 use crate::config::Settings;
-use crate::rag::embedder::Embedder;
 use crate::google_ai::types::AiResponse;
+use crate::rag::embedder::Embedder;
 use crate::ui::components::TextInput;
 
 #[derive(PartialEq)]
@@ -18,6 +19,9 @@ pub enum InputMode {
     Review,
     Insert,
     Processing,
+    AddBookPopup,
+    AddKeyPopup,
+    Help,
 }
 
 pub enum AppAction {
@@ -26,6 +30,9 @@ pub enum AppAction {
     AiResponseReady(AiResponse),
     AiError(String),
     Log(String),
+    IngestCompletado(String),
+    IngestError(String),
+    EmbedderListo(Arc<Embedder>),
 }
 
 pub struct App {
@@ -35,7 +42,7 @@ pub struct App {
     pub messages: Vec<String>,
     pub scroll: u16,
     pub auto_validate: bool,
-    pub active_pane: u8, // 0 = RAG, 1 = Archivos
+    pub active_pane: u8, // 0 = RAG, 1 = Archivos, 2 = Log
 
     pub libros: Vec<String>,
     pub libros_state: ListState,
@@ -45,6 +52,10 @@ pub struct App {
     pub archivos_state: ListState,
     pub selected_file: Option<usize>,
 
+    pub popup_input: TextInput,
+    pub popup_error_msg: Option<String>,
+    pub is_processing: bool,
+
     pub action_tx: UnboundedSender<AppAction>,
     pub action_rx: UnboundedReceiver<AppAction>,
 
@@ -53,20 +64,19 @@ pub struct App {
     pub recording_start: Option<Instant>,
     pub stop_signal: Arc<AtomicBool>,
     pub current_transcription: Option<String>,
+    pub recording_path: PathBuf,
 }
 
 impl App {
     pub async fn new() -> anyhow::Result<Self> {
         let settings = crate::config::load_settings().unwrap_or_default();
-        
-        // Scan for files
+
         let archivos = Self::scan_files();
         let mut archivos_state = ListState::default();
         if !archivos.is_empty() {
             archivos_state.select(Some(0));
         }
 
-        // List tables from LanceDB
         let mut libros = Vec::new();
         if let Ok(db) = lancedb::connect(&settings.db_path).execute().await {
             if let Ok(names) = db.table_names().execute().await {
@@ -78,12 +88,15 @@ impl App {
             libros_state.select(Some(0));
         }
 
-        // Embedder might fail if model path doesn't exist, handle gracefully
-        let embedder = Embedder::new(&settings.embedding_model_path)
-            .ok()
-            .map(Arc::new);
-
         let (action_tx, action_rx) = tokio::sync::mpsc::unbounded_channel();
+
+        // Lanzar setup del embedder en background; EmbedderListo llega por el canal
+        let cache_dir = crate::config::get_app_paths()
+            .map(|p| p.cache_dir)
+            .unwrap_or_else(|_| PathBuf::from(".cache"));
+        tokio::spawn(crate::setup::setup_embedder(cache_dir, action_tx.clone()));
+
+        let recording_path = std::env::temp_dir().join("voice-note-captura.wav");
 
         Ok(Self {
             settings,
@@ -102,13 +115,18 @@ impl App {
             archivos_state,
             selected_file: None,
 
+            popup_input: TextInput::new(),
+            popup_error_msg: None,
+            is_processing: false,
+
             action_tx,
             action_rx,
-            embedder,
+            embedder: None,
 
             recording_start: None,
             stop_signal: Arc::new(AtomicBool::new(false)),
             current_transcription: None,
+            recording_path,
         })
     }
 
