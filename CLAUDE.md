@@ -423,6 +423,55 @@ cargo build --release # Compilar optimizado
 
 ---
 
+## CI/CD — Release Automático
+
+Archivo: `.github/workflows/release.yml`
+
+**Trigger:** push de un tag de versión:
+```bash
+git tag v1.2.3
+git push origin v1.2.3
+```
+Esto inicia el workflow en GitHub, compila el binario y crea un Release con el archivo adjunto para descargar.
+
+**Pipeline del workflow:**
+1. Checkout del código fuente
+2. `apt-get install intel-mkl` — requerido por `candle-core` con feature `mkl`
+3. `dtolnay/rust-toolchain@stable` — fija la versión del compilador Rust
+4. `actions/cache@v4` — caché de `~/.cargo/registry` keyed en `Cargo.lock` (~5-8 min con cache, ~20 min sin)
+5. `cargo build --release` — compila el binario optimizado
+6. `softprops/action-gh-release@v2` — sube `voice-note-linux-x86_64` al Release
+
+**Target:** solo Linux x86_64. macOS Apple Silicon no es compatible con el feature `mkl` de candle; requeriría cambiar a `accelerate` en `Cargo.toml`.
+
+**Si el build falla con `cannot find -lmkl_rt`:** reemplazar el paso de MKL por Intel oneAPI:
+```yaml
+- name: Install Intel MKL (OneAPI)
+  run: |
+    wget -qO- https://apt.repos.intel.com/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB \
+      | gpg --dearmor \
+      | sudo tee /usr/share/keyrings/oneapi-archive-keyring.gpg > /dev/null
+    echo "deb [signed-by=/usr/share/keyrings/oneapi-archive-keyring.gpg] https://apt.repos.intel.com/oneapi all main" \
+      | sudo tee /etc/apt/sources.list.d/oneAPI.list
+    sudo apt-get update
+    sudo apt-get install -y intel-oneapi-mkl-devel
+    echo "MKLROOT=/opt/intel/oneapi/mkl/latest" >> $GITHUB_ENV
+```
+
+---
+
+## .gitignore
+
+Excluye archivos que no deben ir al repo:
+- `target/` — artefactos de compilación Rust
+- `src/rag/model/`, `**/*.safetensors`, `**/*.bin`, `**/tokenizer.json` — modelo BERT (~458 MB), descargado automáticamente via hf-hub en runtime
+- `data/` — base de datos vectorial LanceDB (datos de usuario, generada en runtime)
+- `captura.wav` — audio temporal de grabación
+- `settings.toml` — config personal, generada automáticamente con defaults en el primer arranque
+- `.idea/` — archivos de IDE JetBrains
+
+---
+
 ## Dependencias Externas (binarios del sistema)
 
 - **`sox`**: grabación de audio. Debe estar en `$PATH`.
