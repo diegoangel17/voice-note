@@ -1,7 +1,20 @@
 /target
 /.env
 
-# Ignore models
-#**/*.safetensors
-#**/*.bin
-#**/tokenizer.json
+# Model files (downloaded automatically via hf-hub at runtime)
+**/*.safetensors
+**/*.bin
+**/tokenizer.json
+src/rag/model/
+
+# Vector database (user data, generated at runtime)
+data/
+
+# Temporary audio recording
+captura.wav
+
+# User-specific config (auto-generated with defaults on first run)
+settings.toml
+
+# IDE
+.idea/
