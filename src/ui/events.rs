@@ -28,6 +28,7 @@ pub fn handle_key_events(key: KeyEvent, app: &mut App, should_quit: &mut bool) {
         },
         InputMode::Record => match key.code {
             KeyCode::Enter => orchestrator::stop_recording(app),
+            KeyCode::Char('p') => orchestrator::toggle_pause_recording(app),
             KeyCode::Esc => orchestrator::cancel_recording(app),
             _ => {}
         },
@@ -57,9 +58,12 @@ pub fn handle_key_events(key: KeyEvent, app: &mut App, should_quit: &mut bool) {
             KeyCode::Right => app.chat_input.move_right(),
             _ => {}
         },
-        InputMode::Transcribing | InputMode::Processing => {
-            // Bloquear input
-        }
+        InputMode::Transcribing | InputMode::Processing => match key.code {
+            KeyCode::Tab => cambiar_panel_activo(app),
+            KeyCode::Char('j') => navegar_abajo(app),
+            KeyCode::Char('k') => navegar_arriba(app),
+            _ => {}
+        },
         InputMode::AddBookPopup => match key.code {
             KeyCode::Enter => orchestrator::confirm_popup(app),
             KeyCode::Esc => {

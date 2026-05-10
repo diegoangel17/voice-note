@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::Instant;
 use ratatui::widgets::ListState;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
+use std::sync::atomic::Ordering;
 
 use crate::config::Settings;
 use crate::google_ai::types::AiResponse;
@@ -26,6 +27,7 @@ pub enum InputMode {
 
 pub enum AppAction {
     RecordingStopped,
+    SegmentPaused,
     TranscriptionReady(String),
     AiResponseReady(AiResponse),
     AiError(String),
@@ -33,6 +35,7 @@ pub enum AppAction {
     IngestCompletado(String),
     IngestError(String),
     EmbedderListo(Arc<Embedder>),
+    WhisperModelListo(std::path::PathBuf),
 }
 
 pub struct App {
@@ -60,11 +63,15 @@ pub struct App {
     pub action_rx: UnboundedReceiver<AppAction>,
 
     pub embedder: Option<Arc<Embedder>>,
+    pub whisper_model_path: Option<PathBuf>,
 
     pub recording_start: Option<Instant>,
     pub stop_signal: Arc<AtomicBool>,
+    pub pause_signal: Arc<AtomicBool>,
+    pub is_paused: bool,
     pub current_transcription: Option<String>,
     pub recording_path: PathBuf,
+    pub recording_segments: Vec<PathBuf>,
 }
 
 impl App {
@@ -90,11 +97,12 @@ impl App {
 
         let (action_tx, action_rx) = tokio::sync::mpsc::unbounded_channel();
 
-        // Lanzar setup del embedder en background; EmbedderListo llega por el canal
+        // Lanzar setup de modelos en background
         let cache_dir = crate::config::get_app_paths()
             .map(|p| p.cache_dir)
             .unwrap_or_else(|_| PathBuf::from(".cache"));
-        tokio::spawn(crate::setup::setup_embedder(cache_dir, action_tx.clone()));
+        let settings_clone = settings.clone();
+        tokio::spawn(crate::setup::startup(cache_dir, settings_clone, action_tx.clone()));
 
         let recording_path = std::env::temp_dir().join("voice-note-captura.wav");
 
@@ -122,32 +130,46 @@ impl App {
             action_tx,
             action_rx,
             embedder: None,
+            whisper_model_path: None,
 
             recording_start: None,
             stop_signal: Arc::new(AtomicBool::new(false)),
+            pause_signal: Arc::new(AtomicBool::new(false)),
+            is_paused: false,
             current_transcription: None,
             recording_path,
+            recording_segments: Vec::new(),
         })
+    }
+
+    pub fn reset_recording_state(&mut self) {
+        self.stop_signal.store(false, Ordering::SeqCst);
+        self.pause_signal.store(false, Ordering::SeqCst);
+        self.is_paused = false;
+        self.recording_start = None;
+        self.recording_segments.clear();
     }
 
     pub fn scan_files() -> Vec<String> {
         let mut files = Vec::new();
-        if let Ok(entries) = std::fs::read_dir(".") {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.is_file() {
-                    if let Some(ext) = path.extension() {
-                        let ext_str = ext.to_string_lossy();
-                        if ext_str == "md" || ext_str == "excalidraw" {
-                            if let Some(name) = path.file_name() {
-                                files.push(name.to_string_lossy().to_string());
-                            }
-                        }
+        Self::scan_dir(std::path::Path::new("."), std::path::Path::new("."), &mut files);
+        files.sort();
+        files
+    }
+
+    fn scan_dir(base: &std::path::Path, dir: &std::path::Path, files: &mut Vec<String>) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                Self::scan_dir(base, &path, files);
+            } else if path.is_file() {
+                if path.extension().map(|e| e == "md").unwrap_or(false) {
+                    if let Ok(rel) = path.strip_prefix(base) {
+                        files.push(rel.to_string_lossy().to_string());
                     }
                 }
             }
         }
-        files.sort();
-        files
     }
 }

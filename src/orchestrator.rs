@@ -11,22 +11,44 @@ use crate::prompts;
 use crate::output;
 use crate::google_ai::{models, solicitud};
 
-fn expand_home(path: &str) -> String {
-    shellexpand::tilde(path).into_owned()
+pub fn start_recording(app: &mut App) {
+    app.reset_recording_state();
+    app.mode = InputMode::Record;
+    app.recording_start = Some(Instant::now());
+    spawn_recording_segment(app);
 }
 
-pub fn start_recording(app: &mut App) {
-    app.mode = InputMode::Record;
-    app.stop_signal.store(false, Ordering::SeqCst);
-    app.recording_start = Some(Instant::now());
+/// Lanza un task de grabación de un segmento. Al terminar por pausa vuelve a lanzarse
+/// solo; al terminar por stop envía RecordingStopped; al cancelar no envía nada.
+fn spawn_recording_segment(app: &mut App) {
     let tx = app.action_tx.clone();
     let stop = app.stop_signal.clone();
+    let pause = app.pause_signal.clone();
     let settings = app.settings.clone();
-    let recording_path = app.recording_path.clone();
+    let seg_index = app.recording_segments.len();
+    let seg_path = std::env::temp_dir().join(format!("voice-note-seg-{}.wav", seg_index));
+    app.recording_segments.push(seg_path.clone());
+
+    let remaining = {
+        let elapsed = app.recording_start
+            .map(|s| s.elapsed().as_secs())
+            .unwrap_or(0);
+        Duration::from_secs(settings.max_recording_secs.saturating_sub(elapsed))
+    };
+
     tokio::task::spawn_blocking(move || {
-        let dur = Duration::from_secs(settings.max_recording_secs);
-        let _ = asr::audio::record(&recording_path, dur, stop);
-        let _ = tx.send(AppAction::RecordingStopped);
+        use asr::audio::{record_segment, SegmentEnd};
+        match record_segment(&seg_path, remaining, stop, pause) {
+            Ok(SegmentEnd::Paused) => {
+                let _ = tx.send(AppAction::SegmentPaused);
+            }
+            Ok(SegmentEnd::Stopped) | Ok(SegmentEnd::MaxDuration) => {
+                let _ = tx.send(AppAction::RecordingStopped);
+            }
+            Err(_) => {
+                let _ = tx.send(AppAction::RecordingStopped);
+            }
+        }
     });
 }
 
@@ -37,16 +59,66 @@ pub fn stop_recording(app: &mut App) {
 pub fn cancel_recording(app: &mut App) {
     app.stop_signal.store(true, Ordering::SeqCst);
     app.mode = InputMode::Normal;
+    // Los segmentos se limpian cuando llega RecordingStopped; aquí marcamos cancelación
+    // con una bandera implícita: el modo ya no es Record, así que main.rs ignorará el evento.
+    // Limpiamos los paths ya registrados para que no queden huérfanos si la tarea aún no terminó.
+    // La tarea bloqueante terminará sola y enviará RecordingStopped, que main.rs ignorará.
+    let segments = app.recording_segments.clone();
+    tokio::spawn(async move {
+        // Esperar un poco para que sox tenga tiempo de cerrar el fichero antes de borrarlo
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        asr::audio::cleanup_segments(&segments);
+    });
+    app.recording_segments.clear();
+}
+
+pub fn toggle_pause_recording(app: &mut App) {
+    if app.is_paused {
+        // Reanudar: limpiar señal y lanzar nuevo segmento
+        app.pause_signal.store(false, Ordering::SeqCst);
+        app.is_paused = false;
+        spawn_recording_segment(app);
+    } else {
+        // Pausar: activar señal; el task actual terminará y enviará SegmentPaused
+        app.pause_signal.store(true, Ordering::SeqCst);
+        app.is_paused = true;
+    }
+}
+
+/// Llamado desde main.rs cuando llega SegmentPaused: resetea pause_signal para el siguiente segmento.
+pub fn on_segment_paused(app: &mut App) {
+    app.pause_signal.store(false, Ordering::SeqCst);
+    // is_paused ya fue puesto a true por toggle_pause_recording; no lo tocamos aquí.
 }
 
 pub fn start_transcription(app: &mut App) {
-    app.mode = InputMode::Transcribing;
     let tx = app.action_tx.clone();
-    let model = expand_home(&app.settings.model_path_whisper);
+    let model = match &app.whisper_model_path {
+        Some(p) => p.clone(),
+        None => {
+            let _ = tx.send(AppAction::AiError(
+                "Modelo Whisper no disponible aún. Espera a que termine la descarga.".into(),
+            ));
+            return;
+        }
+    };
+    app.mode = InputMode::Transcribing;
+    app.is_paused = false;
+
     let lang = app.settings.language.clone();
-    let recording_path = app.recording_path.clone();
+    let final_path = app.recording_path.clone();
+    let segments = std::mem::take(&mut app.recording_segments);
+
     tokio::task::spawn_blocking(move || {
-        match asr::transcriber::transcribe(&recording_path, std::path::Path::new(&model), &lang) {
+        // Concatenar segmentos en el WAV final
+        if let Err(e) = asr::audio::concat_segments(&segments, &final_path) {
+            let _ = tx.send(AppAction::AiError(format!("Error al unir segmentos: {}", e)));
+            asr::audio::cleanup_segments(&segments);
+            return;
+        }
+        asr::audio::cleanup_segments(&segments);
+
+        match asr::transcriber::transcribe(&final_path, &model, &lang) {
             Ok(text) => { let _ = tx.send(AppAction::TranscriptionReady(text)); }
             Err(e) => { let _ = tx.send(AppAction::AiError(format!("Error de transcripción: {}", e))); }
         }

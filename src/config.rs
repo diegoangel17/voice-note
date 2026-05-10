@@ -31,6 +31,8 @@ pub struct Settings {
     pub model_path_whisper: String,
     pub language: String,
     pub max_recording_secs: u64,
+    // Embedder
+    pub model_path_embedder: String,
     // RAG (ajustables, db_path es auto-resuelto)
     pub db_path: String,
     pub limit_per_table: usize,
@@ -42,15 +44,30 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            model_path_whisper: "~/Modelos/ggml-large-v3-turbo.bin".to_string(),
+            model_path_whisper: String::new(),
             language: "es".to_string(),
             max_recording_secs: 600,
+            model_path_embedder: String::new(),
             db_path: String::new(),
             limit_per_table: 5,
             limit_context_final: 10,
             max_concurrent_tasks: 4,
             batch_size: 32,
         }
+    }
+}
+
+/// Resuelve la ruta de un modelo: si `custom_path` no está vacío se expande `~`,
+/// si está vacío se usa `cache_dir/default_name`.
+pub fn resolve_model_path(
+    custom_path: &str,
+    cache_dir: &std::path::Path,
+    default_name: &str,
+) -> PathBuf {
+    if custom_path.is_empty() {
+        cache_dir.join(default_name)
+    } else {
+        PathBuf::from(shellexpand::tilde(custom_path).into_owned())
     }
 }
 
@@ -62,9 +79,12 @@ pub fn load_settings() -> Result<Settings> {
         std::fs::write(
             &settings_path,
             "# ASR\n\
-             model_path_whisper = \"~/Modelos/ggml-large-v3-turbo.bin\"\n\
              language = \"es\"\n\
              max_recording_secs = 600\n\
+             \n\
+             # Modelos (dejar vacío para descarga automática en ~/.cache/voice-note/)\n\
+             # model_path_whisper = \"\"\n\
+             # model_path_embedder = \"\"\n\
              \n\
              # RAG (ajuste avanzado)\n\
              max_concurrent_tasks = 4\n\
@@ -76,9 +96,10 @@ pub fn load_settings() -> Result<Settings> {
 
     let mut settings: Settings = Config::builder()
         .add_source(File::from(settings_path).required(false))
-        .set_default("model_path_whisper", "~/Modelos/ggml-large-v3-turbo.bin")?
+        .set_default("model_path_whisper", "")?
         .set_default("language", "es")?
         .set_default("max_recording_secs", 600_i64)?
+        .set_default("model_path_embedder", "")?
         .set_default("db_path", "")?
         .set_default("limit_per_table", 5_i64)?
         .set_default("limit_context_final", 10_i64)?

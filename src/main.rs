@@ -43,7 +43,13 @@ async fn main() -> anyhow::Result<()> {
         // Drenar canal async
         while let Ok(action) = app.action_rx.try_recv() {
             match action {
-                AppAction::RecordingStopped => orchestrator::start_transcription(&mut app),
+                AppAction::RecordingStopped => {
+                    // Solo transcribir si la grabación no fue cancelada (mode sigue siendo Record)
+                    if app.mode == InputMode::Record {
+                        orchestrator::start_transcription(&mut app);
+                    }
+                }
+                AppAction::SegmentPaused => orchestrator::on_segment_paused(&mut app),
                 AppAction::TranscriptionReady(t) => orchestrator::handle_transcription(&mut app, t),
                 AppAction::AiResponseReady(r) => orchestrator::handle_ai_response(&mut app, r),
                 AppAction::AiError(e) => { 
@@ -68,17 +74,32 @@ async fn main() -> anyhow::Result<()> {
                     app.is_processing = false;
                 }
                 AppAction::EmbedderListo(embedder) => {
-                    app.messages.push("✅ Modelo listo. RAG e ingesta de PDF activados.".to_string());
+                    app.messages.push("✅ Modelo embeddings listo. RAG e ingesta de PDF activados.".to_string());
                     app.embedder = Some(embedder);
+                }
+                AppAction::WhisperModelListo(path) => {
+                    app.messages.push("✅ Modelo Whisper listo.".to_string());
+                    app.whisper_model_path = Some(path);
                 }
             }
         }
 
         if event::poll(Duration::from_millis(16))? {
-            if let Event::Key(key) = event::read()? {
-                if key.kind == KeyEventKind::Press {
+            match event::read()? {
+                Event::Key(key) if key.kind == KeyEventKind::Press => {
                     ui::events::handle_key_events(key, &mut app, &mut should_quit);
                 }
+                Event::Paste(s) => {
+                    use crate::ui::app::InputMode;
+                    match app.mode {
+                        InputMode::Insert => app.chat_input.insert_str(&s),
+                        InputMode::AddBookPopup | InputMode::AddKeyPopup => {
+                            app.popup_input.insert_str(&s.replace(['\n', '\r'], ""));
+                        }
+                        _ => {}
+                    }
+                }
+                _ => {}
             }
         }
     }

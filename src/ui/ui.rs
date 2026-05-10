@@ -44,7 +44,7 @@ pub fn ui(f: &mut Frame, app: &mut App) {
 
     let border_style_archivos = if app.active_pane == 1 { Style::default().fg(Color::Green) } else { Style::default() };
     let archivos_list = List::new(archivos_items)
-        .block(Block::default().borders(Borders::ALL).title("Archivos").border_style(border_style_archivos))
+        .block(Block::default().borders(Borders::ALL).title("Archivos .md").border_style(border_style_archivos))
         .highlight_style(Style::default().add_modifier(Modifier::REVERSED));
 
     f.render_stateful_widget(archivos_list, left_chunks[1], &mut app.archivos_state);
@@ -65,10 +65,19 @@ pub fn ui(f: &mut Frame, app: &mut App) {
             let duration = if let Some(start) = app.recording_start {
                 start.elapsed().as_secs()
             } else { 0 };
-            
-            let p = Paragraph::new(format!("🔴 GRABANDO {:02}:{:02} | Presiona ENTER para detener | ESC para cancelar", duration / 60, duration % 60))
+
+            let (icon, label, color) = if app.is_paused {
+                ("⏸", "PAUSADO", Color::Yellow)
+            } else {
+                ("🔴", "GRABANDO", Color::Red)
+            };
+
+            let p = Paragraph::new(format!(
+                "{} {} {:02}:{:02} | ENTER detener | [p] pausar/reanudar | ESC cancelar",
+                icon, label, duration / 60, duration % 60
+            ))
                 .block(Block::default().borders(Borders::ALL))
-                .style(Style::default().fg(Color::Red));
+                .style(Style::default().fg(color));
             f.render_widget(p, chunks[1]);
         }
         InputMode::Review | InputMode::Insert => {
@@ -234,8 +243,9 @@ fn render_help(f: &mut Frame) {
         row!("q",       "Salir"),
         Line::from(Span::styled("", dim)),
         sep!("Record"),
-        row!("Enter",   "Detener grabación"),
-        row!("Esc",     "Cancelar grabación"),
+        row!("Enter",   "Detener grabación y transcribir"),
+        row!("p",       "Pausar / reanudar grabación"),
+        row!("Esc",     "Cancelar grabación (descarta el audio)"),
         Line::from(Span::styled("", dim)),
         sep!("Review"),
         row!("Enter",   "Aceptar y enviar a IA"),
