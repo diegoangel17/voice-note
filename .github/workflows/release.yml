@@ -49,6 +49,14 @@ jobs:
           key: linux-x86_64-cargo-${{ hashFiles('Cargo.lock') }}
           restore-keys: linux-x86_64-cargo-
 
+      # Cache compiled artifacts to avoid recompiling all dependencies on each run.
+      - name: Cache build artifacts
+        uses: actions/cache@v4
+        with:
+          path: target
+          key: linux-x86_64-target-${{ hashFiles('Cargo.lock') }}
+          restore-keys: linux-x86_64-target-
+
       - name: Build release binary
         run: cargo build --release
 
